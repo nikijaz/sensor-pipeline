@@ -14,10 +14,10 @@ STREAMS_PARAM = ParamSpec(
     label="Streams",
     control="multiselect",
     options_source="streams",
-    help="Pick streams to check for missing values.",
+    help="Streams to check, missing values need no domain knowledge.",
 )
 
-_SCHEMA = {"stream": pl.String, "missing": pl.Int64, "total": pl.Int64, "share": pl.Float64}
+_SCHEMA = {"stream": pl.String, "total": pl.Int64, "missing": pl.Int64, "share": pl.Float64}
 
 
 def run(
@@ -25,14 +25,11 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
-    picked = params.streams("streams")
-
     if dataset.height == 0:
         return pl.DataFrame(schema=_SCHEMA), _view()
 
     table = (
-        dataset.filter(pl.col("stream").is_in(picked))
-        .group_by("stream")
+        dataset.group_by("stream")
         .agg(
             pl.len().cast(pl.Int64).alias("total"),
             pl.col("value").null_count().cast(pl.Int64).alias("missing"),
@@ -51,9 +48,9 @@ def _view() -> dict[str, Any]:
             "y": {"field": "missing", "type": "quantitative", "title": "Missing readings"},
             "tooltip": [
                 {"field": "stream", "type": "nominal"},
-                {"field": "missing", "type": "quantitative"},
-                {"field": "total", "type": "quantitative"},
-                {"field": "share", "type": "quantitative", "format": {"precision": 3}},
+                {"field": "missing", "type": "quantitative", "title": "Missing"},
+                {"field": "total", "type": "quantitative", "title": "Readings"},
+                {"field": "share", "type": "quantitative", "title": "Share", "format": {"precision": 3}},
             ],
         },
         "title": "Missing values per stream",
@@ -62,7 +59,7 @@ def _view() -> dict[str, Any]:
 
 ANALYSIS = Analysis(
     name="missing_values",
-    description="Counts missing/null readings for each stream.",
+    description="Count of missing readings per stream.",
     params=(STREAMS_PARAM, TIME_RANGE_PARAM),
     run=run,
 )
