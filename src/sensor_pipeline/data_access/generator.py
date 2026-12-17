@@ -18,12 +18,13 @@ logger = logging.getLogger(__name__)
 _HISTORY_DAYS = 7
 _STEP = timedelta(minutes=1)
 
-_DROP_RATES = {
-    "station-01.temperature": 0.01,
-    "station-02.temperature": 0.04,
-    "station-01.humidity": 0.02,
-    "station-02.humidity": 0.08,
-}
+_MIN_DROP_RATE = 0.01
+_MAX_DROP_RATE = 0.10
+
+
+def _random_drop_rate() -> float:
+    """A drop rate drawn once per stream, when the program launches."""
+    return random.uniform(_MIN_DROP_RATE, _MAX_DROP_RATE)
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class StreamSpec:
     name: str
     kind: str
     attrs: dict[str, str] = field(default_factory=dict)
+    drop_rate: float = field(default_factory=_random_drop_rate)
 
 
 STREAMS: tuple[StreamSpec, ...] = (
@@ -99,7 +101,7 @@ def _batch_at(moment: datetime, rng: random.Random) -> list[store.Point]:
     batch: list[store.Point] = []
     for spec in STREAMS:
         value = _sample(spec.kind, moment, rng)
-        if rng.random() < _DROP_RATES[spec.name]:
+        if rng.random() < spec.drop_rate:
             continue
         try:
             validator.validate(spec.name, moment, value)
