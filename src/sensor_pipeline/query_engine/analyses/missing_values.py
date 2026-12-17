@@ -47,9 +47,7 @@ def run(
         .with_columns(
             (((pl.col("last") - pl.col("first")).dt.total_minutes() // _STEP_MINUTES) + 1).cast(pl.Int64).alias("total")
         )
-        .with_columns(
-            (pl.col("total") - pl.col("present") + pl.col("nulls")).clip(lower_bound=0).alias("missing")
-        )
+        .with_columns((pl.col("total") - pl.col("present") + pl.col("nulls")).clip(lower_bound=0).alias("missing"))
         .with_columns((pl.col("missing") / pl.col("total")).cast(pl.Float64).alias("share"))
         .sort("stream")
         .select(*_SCHEMA)
