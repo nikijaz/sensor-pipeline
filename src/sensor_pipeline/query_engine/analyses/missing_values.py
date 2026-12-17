@@ -14,8 +14,10 @@ STREAMS_PARAM = ParamSpec(
     label="Streams",
     control="multiselect",
     options_source="streams",
-    help="Streams to check, missing values need no domain knowledge.",
+    help="Pick streams to check for missing values.",
 )
+
+_STEP_MINUTES = 1
 
 _SCHEMA = {"stream": pl.String, "total": pl.Int64, "missing": pl.Int64, "share": pl.Float64}
 
@@ -25,17 +27,34 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
+    picked = params.streams("streams")
+
     if dataset.height == 0:
         return pl.DataFrame(schema=_SCHEMA), _view()
 
+    filtered = dataset.filter(pl.col("stream").is_in(picked))
+    if filtered.height == 0:
+        return pl.DataFrame(schema=_SCHEMA), _view()
+
     table = (
-        dataset.group_by("stream")
+        filtered.group_by("stream")
         .agg(
-            pl.len().cast(pl.Int64).alias("total"),
-            pl.col("value").null_count().cast(pl.Int64).alias("missing"),
+            pl.len().cast(pl.Int64).alias("present"),
+            pl.col("value").null_count().cast(pl.Int64).alias("nulls"),
+            pl.col("time").min().alias("first"),
+            pl.col("time").max().alias("last"),
+        )
+        .with_columns(
+            (((pl.col("last") - pl.col("first")).dt.total_minutes() // _STEP_MINUTES) + 1)
+            .cast(pl.Int64)
+            .alias("total")
+        )
+        .with_columns(
+            (pl.col("total") - pl.col("present") + pl.col("nulls")).clip(lower_bound=0).alias("missing")
         )
         .with_columns((pl.col("missing") / pl.col("total")).cast(pl.Float64).alias("share"))
         .sort("stream")
+        .select(*_SCHEMA)
     )
     return table, _view()
 
@@ -48,18 +67,18 @@ def _view() -> dict[str, Any]:
             "y": {"field": "missing", "type": "quantitative", "title": "Missing readings"},
             "tooltip": [
                 {"field": "stream", "type": "nominal"},
-                {"field": "missing", "type": "quantitative", "title": "Missing"},
-                {"field": "total", "type": "quantitative", "title": "Readings"},
-                {"field": "share", "type": "quantitative", "title": "Share", "format": {"precision": 3}},
+                {"field": "missing", "type": "quantitative"},
+                {"field": "total", "type": "quantitative"},
+                {"field": "share", "type": "quantitative", "format": {"precision": 3}},
             ],
         },
-        "title": "Missing values per stream",
+        "title": "Missing readings per stream",
     }
 
 
 ANALYSIS = Analysis(
     name="missing_values",
-    description="Count of missing readings per stream.",
+    description="Missing readings per stream, counting gaps and null values.",
     params=(STREAMS_PARAM, TIME_RANGE_PARAM),
     run=run,
 )
