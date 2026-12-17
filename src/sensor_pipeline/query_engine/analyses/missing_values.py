@@ -45,9 +45,7 @@ def run(
             pl.col("time").max().alias("last"),
         )
         .with_columns(
-            (((pl.col("last") - pl.col("first")).dt.total_minutes() // _STEP_MINUTES) + 1)
-            .cast(pl.Int64)
-            .alias("total")
+            (((pl.col("last") - pl.col("first")).dt.total_minutes() // _STEP_MINUTES) + 1).cast(pl.Int64).alias("total")
         )
         .with_columns(
             (pl.col("total") - pl.col("present") + pl.col("nulls")).clip(lower_bound=0).alias("missing")
