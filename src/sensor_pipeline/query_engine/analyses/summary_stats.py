@@ -14,14 +14,17 @@ STREAMS_PARAM = ParamSpec(
     label="Streams",
     control="multiselect",
     options_source="streams",
-    help="Pick streams for summary statistics.",
+    help="Streams to summarise, statistics need no domain knowledge.",
 )
 
 _SCHEMA = {
     "stream": pl.String,
+    "points": pl.Int64,
     "min": pl.Float64,
     "max": pl.Float64,
     "mean": pl.Float64,
+    "median": pl.Float64,
+    "sd": pl.Float64,
 }
 
 
@@ -30,45 +33,29 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
-    picked = params.streams("streams")
-
     if dataset.height == 0:
-        return pl.DataFrame(schema=_SCHEMA), _view()
+        return pl.DataFrame(schema=_SCHEMA), None
 
     table = (
-        dataset.filter(pl.col("stream").is_in(picked))
-        .drop_nulls("value")
+        dataset.drop_nulls("value")
         .group_by("stream")
         .agg(
+            pl.len().cast(pl.Int64).alias("points"),
             pl.col("value").min().cast(pl.Float64).alias("min"),
             pl.col("value").max().cast(pl.Float64).alias("max"),
             pl.col("value").mean().cast(pl.Float64).alias("mean"),
+            pl.col("value").median().cast(pl.Float64).alias("median"),
+            pl.col("value").std().cast(pl.Float64).alias("sd"),
         )
         .sort("stream")
+        .select(*_SCHEMA)
     )
-    return table, _view()
-
-
-def _view() -> dict[str, Any]:
-    return {
-        "mark": "bar",
-        "encoding": {
-            "x": {"field": "stream", "type": "nominal", "title": "Stream"},
-            "y": {"field": "mean", "type": "quantitative", "title": "Mean value"},
-            "tooltip": [
-                {"field": "stream", "type": "nominal"},
-                {"field": "min", "type": "quantitative"},
-                {"field": "max", "type": "quantitative"},
-                {"field": "mean", "type": "quantitative"},
-            ],
-        },
-        "title": "Summary stats per stream",
-    }
+    return table, None
 
 
 ANALYSIS = Analysis(
     name="summary_stats",
-    description="Min, max and mean for each stream.",
+    description="Min, max, mean, median and standard deviation per stream.",
     params=(STREAMS_PARAM, TIME_RANGE_PARAM),
     run=run,
 )
