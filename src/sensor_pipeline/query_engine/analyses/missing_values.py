@@ -14,7 +14,7 @@ STREAMS_PARAM = ParamSpec(
     label="Streams",
     control="multiselect",
     options_source="streams",
-    help="Pick streams to check for missing values.",
+    help="Streams to check.",
 )
 
 _STEP_MINUTES = 1
@@ -28,16 +28,12 @@ def run(
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
     picked = params.streams("streams")
-
-    if dataset.height == 0:
-        return pl.DataFrame(schema=_SCHEMA), _view()
-
-    filtered = dataset.filter(pl.col("stream").is_in(picked))
-    if filtered.height == 0:
+    selected = dataset.filter(pl.col("stream").is_in(picked))
+    if selected.height == 0:
         return pl.DataFrame(schema=_SCHEMA), _view()
 
     table = (
-        filtered.group_by("stream")
+        selected.group_by("stream")
         .agg(
             pl.len().cast(pl.Int64).alias("present"),
             pl.col("value").null_count().cast(pl.Int64).alias("nulls"),
@@ -63,12 +59,12 @@ def _view() -> dict[str, Any]:
             "y": {"field": "missing", "type": "quantitative", "title": "Missing readings"},
             "tooltip": [
                 {"field": "stream", "type": "nominal"},
-                {"field": "missing", "type": "quantitative"},
-                {"field": "total", "type": "quantitative"},
-                {"field": "share", "type": "quantitative", "format": {"precision": 3}},
+                {"field": "missing", "type": "quantitative", "title": "Missing"},
+                {"field": "total", "type": "quantitative", "title": "Readings"},
+                {"field": "share", "type": "quantitative", "title": "Share", "format": {"precision": 3}},
             ],
         },
-        "title": "Missing readings per stream",
+        "title": "Missing values per stream",
     }
 
 
