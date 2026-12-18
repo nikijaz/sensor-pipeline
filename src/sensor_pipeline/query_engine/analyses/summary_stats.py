@@ -14,7 +14,7 @@ STREAMS_PARAM = ParamSpec(
     label="Streams",
     control="multiselect",
     options_source="streams",
-    help="Streams to summarise, statistics need no domain knowledge.",
+    help="Streams to summarise.",
 )
 
 _SCHEMA = {
@@ -33,11 +33,13 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
-    if dataset.height == 0:
+    picked = params.streams("streams")
+    selected = dataset.filter(pl.col("stream").is_in(picked))
+    if selected.height == 0:
         return pl.DataFrame(schema=_SCHEMA), None
 
     table = (
-        dataset.drop_nulls("value")
+        selected.drop_nulls("value")
         .group_by("stream")
         .agg(
             pl.len().cast(pl.Int64).alias("points"),
