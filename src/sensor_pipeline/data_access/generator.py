@@ -19,7 +19,7 @@ _HISTORY_DAYS = 7
 _STEP = timedelta(minutes=1)
 
 _MIN_DROP_RATE = 0.01
-_MAX_DROP_RATE = 0.10
+_MAX_DROP_RATE = 0.025
 
 
 def _random_drop_rate() -> float:
