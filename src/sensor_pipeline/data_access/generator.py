@@ -18,6 +18,14 @@ logger = logging.getLogger(__name__)
 _HISTORY_DAYS = 7
 _STEP = timedelta(minutes=1)
 
+_MIN_DROP_RATE = 0.01
+_MAX_DROP_RATE = 0.025
+
+
+def _random_drop_rate() -> float:
+    """A drop rate drawn once per stream, when the program launches."""
+    return random.uniform(_MIN_DROP_RATE, _MAX_DROP_RATE)
+
 
 @dataclass(frozen=True)
 class StreamSpec:
@@ -26,6 +34,7 @@ class StreamSpec:
     name: str
     kind: str
     attrs: dict[str, str] = field(default_factory=dict)
+    drop_rate: float = field(default_factory=_random_drop_rate)
 
 
 STREAMS: tuple[StreamSpec, ...] = (
@@ -87,11 +96,13 @@ def _floor_minute(when: datetime) -> datetime:
 
 
 def _batch_at(moment: datetime, rng: random.Random) -> list[store.Point]:
-    """Sample every stream at one moment, dropping invalid points."""
+    """Sample every stream at one moment, dropping some points at random or on validation."""
     stamp = to_wire_time(moment)
     batch: list[store.Point] = []
     for spec in STREAMS:
         value = _sample(spec.kind, moment, rng)
+        if rng.random() < spec.drop_rate:
+            continue
         try:
             validator.validate(spec.name, moment, value)
         except validator.InvalidPoint as exc:
@@ -118,7 +129,7 @@ def ensure_history(db_path: Path) -> None:
         points.extend(batch)
         current += _STEP
     inserted = store.append_batch(db_path, points)
-    logger.info("backfilled %d points (%d dropped during validation)", inserted, dropped)
+    logger.info("backfilled %d points (%d dropped)", inserted, dropped)
 
 
 def _next_boundary(now: datetime) -> datetime:
