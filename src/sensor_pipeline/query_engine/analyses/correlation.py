@@ -10,14 +10,13 @@ from sensor_pipeline.contracts.common import StreamEntry
 from sensor_pipeline.contracts.query import ParamSpec
 from sensor_pipeline.query_engine.registry import TIME_RANGE_PARAM, Analysis, ParamError, Params
 
-_MIN_PAIRS = 3
+_MIN_PAIRS = 20
 
 X_PARAM = ParamSpec(
     name="x",
     label="Stream X",
     control="select",
     options_source="streams",
-    default="station-01.temperature",
     help="The stream plotted on the horizontal axis.",
 )
 
@@ -26,7 +25,6 @@ Y_PARAM = ParamSpec(
     label="Stream Y",
     control="select",
     options_source="streams",
-    default="station-01.humidity",
     help="The stream plotted on the vertical axis.",
 )
 
@@ -49,6 +47,8 @@ def run(
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
     x_stream = params.stream("x")
     y_stream = params.stream("y")
+    if x_stream == y_stream:
+        raise ParamError("pick two different streams, a stream against itself always gives r = 1")
     every = f"{params.integer('interval')}m"
 
     xs = _bucketed(dataset, x_stream, every, "x")
