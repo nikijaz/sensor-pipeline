@@ -7,7 +7,7 @@ import polars as pl
 
 from sensor_pipeline.contracts.common import StreamEntry
 from sensor_pipeline.contracts.query import ParamSpec
-from sensor_pipeline.query_engine.registry import TIME_RANGE_PARAM, Analysis, Params
+from sensor_pipeline.query_engine.registry import TIME_RANGE_PARAM, Analysis, ParamError, Params
 
 _LIMIT_PARAM_BY_UNIT = {"C": "temperature_limit", "%": "humidity_limit"}
 
@@ -83,6 +83,8 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
+    if not params.streams("streams"):
+        raise ParamError("param 'streams': pick at least one stream")
     window = params.integer("window_minutes")
     horizon = params.number("max_forecast_minutes")
     limits = {unit: params.number(name) for unit, name in _LIMIT_PARAM_BY_UNIT.items()}
@@ -101,8 +103,17 @@ def run(
     )
     fits = _fit_lines(recent, units, limits, horizon)
 
+    ahead = pl.coalesce("minutes_to_limit", pl.lit(float(window)))
+    forecast = fits.filter(pl.col("slope_per_min").is_not_null()).select(
+        "stream",
+        (pl.col("last_time") + pl.duration(seconds=(ahead * 60).round().cast(pl.Int64))).alias("time"),
+        pl.lit(None, dtype=pl.Float64).alias("value"),
+        ahead.alias("t"),
+    )
+    points = pl.concat([recent.select("stream", "time", "value", "t"), forecast])
+
     table = (
-        recent.join(fits, on="stream", how="left")
+        points.join(fits, on="stream", how="left")
         .with_columns((pl.col("fitted_now") + pl.col("slope_per_min") * pl.col("t")).alias("fitted"))
         .sort("stream", "time")
         .select(
@@ -135,6 +146,7 @@ def _fit_lines(
     return (
         recent.group_by("stream")
         .agg(
+            pl.col("time").max().alias("last_time"),
             v.sort_by("time").last().alias("current_value"),
             t.mean().alias("t_mean"),
             v.mean().alias("v_mean"),
@@ -179,6 +191,7 @@ def _fit_lines(
         )
         .select(
             "stream",
+            "last_time",
             "current_value",
             "slope_per_min",
             "r2",
@@ -194,7 +207,7 @@ def _fit_lines(
 def _view(window: int) -> dict[str, Any]:
     return {
         "mark": "line",
-        "transform": [{"fold": ["value", "fitted"], "as": ["line", "reading"]}],
+        "transform": [{"fold": ["value", "fitted", "limit"], "as": ["line", "reading"]}],
         "encoding": {
             "x": {
                 "field": "time",
@@ -209,13 +222,15 @@ def _view(window: int) -> dict[str, Any]:
                 "field": "line",
                 "type": "nominal",
                 "title": None,
-                "scale": {"domain": ["value", "fitted"], "range": ["#4c78a8", "#e45756"]},
-                "legend": {"labelExpr": "datum.label == 'fitted' ? 'fitted trend' : 'readings'"},
+                "scale": {"domain": ["value", "fitted", "limit"], "range": ["#4c78a8", "#e45756", "#9e9e9e"]},
+                "legend": {
+                    "labelExpr": "{value: 'readings', fitted: 'fitted trend and forecast', limit: 'limit'}[datum.label]"
+                },
             },
             "strokeDash": {
                 "field": "line",
                 "type": "nominal",
-                "scale": {"domain": ["value", "fitted"], "range": [[1, 0], [6, 4]]},
+                "scale": {"domain": ["value", "fitted", "limit"], "range": [[1, 0], [6, 4], [2, 2]]},
                 "legend": None,
             },
             "tooltip": [
@@ -229,10 +244,10 @@ def _view(window: int) -> dict[str, Any]:
                 {"field": "outlook", "type": "nominal", "title": "Outlook"},
             ],
         },
-        "resolve": {"scale": {"y": "independent"}},
+        "resolve": {"scale": {"x": "independent", "y": "independent"}},
         "width": 560,
         "height": 130,
-        "title": f"Readings and fitted trend over the last {window} min",
+        "title": f"Readings over the last {window} min and the fitted trend projected ahead",
     }
 
 
