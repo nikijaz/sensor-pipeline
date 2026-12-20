@@ -13,6 +13,7 @@ _MAGNUS_A = 17.62
 _MAGNUS_B = 243.12
 
 _RISK_LEVELS = ["high", "medium", "low"]
+_RISK_COLORS = ["#d62728", "#ff9f1c", "#2e8b57"]
 
 TEMPERATURE_PARAM = ParamSpec(
     name="temperature",
@@ -151,7 +152,7 @@ def _view(threshold: float) -> dict[str, Any]:
                 "field": "risk",
                 "type": "nominal",
                 "title": "Condensation risk",
-                "scale": {"domain": _RISK_LEVELS, "range": ["#d62728", "#ff9f1c", "#2e8b57"]},
+                "scale": {"domain": _RISK_LEVELS, "range": _RISK_COLORS},
             },
             "row": {"field": "station", "type": "nominal", "title": None},
             "tooltip": [
