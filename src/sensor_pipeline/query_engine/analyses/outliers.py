@@ -103,7 +103,8 @@ def run(
     context = params.flag("context")
     view = _view(use_iqr, z_threshold, iqr_k, by_hour)
 
-    readings = dataset.drop_nulls("value")
+    picked = params.streams("streams")
+    readings = dataset.filter(pl.col("stream").is_in(picked)).drop_nulls("value")
     if readings.height == 0:
         return pl.DataFrame(schema=_SCHEMA), view
 

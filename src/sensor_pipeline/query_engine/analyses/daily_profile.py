@@ -60,7 +60,8 @@ def run(
     standardize = params.flag("standardize")
     view = _view(offset, standardize)
 
-    readings = dataset.drop_nulls("value")
+    picked = params.streams("streams")
+    readings = dataset.filter(pl.col("stream").is_in(picked)).drop_nulls("value")
     if readings.height == 0:
         return pl.DataFrame(schema=_SCHEMA), view
 
