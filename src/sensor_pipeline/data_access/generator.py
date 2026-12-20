@@ -90,17 +90,56 @@ def _sample(kind: str, when: datetime, rng: random.Random) -> float:
     raise ValueError(f"unknown stream kind: {kind}")
 
 
+_SPIKE_RATE = 0.001
+_EPISODE_START_RATE = 1 / (2 * _MINUTES_PER_DAY)
+_EPISODE_MINUTES = (5, 20)
+_ANOMALY_SIZE: dict[str, tuple[float, float]] = {"temperature": (8.0, 15.0), "humidity": (25.0, 40.0)}
+_HUMIDITY_BOUNDS = (0.0, 100.0)
+
+
+@dataclass
+class Anomalies:
+    """Injects spikes and short level shifts, so outlier analyses have something to find.
+
+    A spike moves one reading, an episode, like a window left open, shifts every reading of one
+    stream for a few minutes. Both are a few times the spread of the normal signal.
+    """
+
+    remaining: dict[str, int] = field(default_factory=dict)
+    offset: dict[str, float] = field(default_factory=dict)
+    injected: int = 0
+
+    def apply(self, spec: StreamSpec, value: float, rng: random.Random) -> float:
+        """The reading with any spike or ongoing episode added."""
+        low, high = _ANOMALY_SIZE[spec.kind]
+        if self.remaining.get(spec.name, 0) > 0:
+            self.remaining[spec.name] -= 1
+            shifted = value + self.offset[spec.name]
+        elif rng.random() < _EPISODE_START_RATE:
+            self.remaining[spec.name] = rng.randint(*_EPISODE_MINUTES) - 1
+            self.offset[spec.name] = rng.choice((-1.0, 1.0)) * rng.uniform(low, high)
+            shifted = value + self.offset[spec.name]
+        elif rng.random() < _SPIKE_RATE:
+            shifted = value + rng.choice((-1.0, 1.0)) * rng.uniform(low, high)
+        else:
+            return value
+        self.injected += 1
+        if spec.kind == "humidity":
+            shifted = min(_HUMIDITY_BOUNDS[1], max(_HUMIDITY_BOUNDS[0], shifted))
+        return round(shifted, 2)
+
+
 def _floor_minute(when: datetime) -> datetime:
     """Round a time down to its whole minute."""
     return when.replace(second=0, microsecond=0)
 
 
-def _batch_at(moment: datetime, rng: random.Random) -> list[store.Point]:
-    """Sample every stream at one moment, dropping some points at random or on validation."""
+def _batch_at(moment: datetime, rng: random.Random, anomalies: Anomalies) -> list[store.Point]:
+    """Sample every stream at one moment, injecting anomalies and dropping some points at random or on validation."""
     stamp = to_wire_time(moment)
     batch: list[store.Point] = []
     for spec in STREAMS:
-        value = _sample(spec.kind, moment, rng)
+        value = anomalies.apply(spec, _sample(spec.kind, moment, rng), rng)
         if rng.random() < spec.drop_rate:
             continue
         try:
@@ -118,18 +157,19 @@ def ensure_history(db_path: Path) -> None:
         logger.info("store already has data, skipping backfill")
         return
     rng = random.Random()
+    anomalies = Anomalies()
     end = _floor_minute(utc_now())
     start = end - timedelta(days=_HISTORY_DAYS)
     points: list[store.Point] = []
     dropped = 0
     current = start
     while current <= end:
-        batch = _batch_at(current, rng)
+        batch = _batch_at(current, rng, anomalies)
         dropped += len(STREAMS) - len(batch)
         points.extend(batch)
         current += _STEP
     inserted = store.append_batch(db_path, points)
-    logger.info("backfilled %d points (%d dropped)", inserted, dropped)
+    logger.info("backfilled %d points (%d dropped, %d anomalous)", inserted, dropped, anomalies.injected)
 
 
 def _next_boundary(now: datetime) -> datetime:
@@ -140,6 +180,7 @@ def _next_boundary(now: datetime) -> datetime:
 def accumulate_forever(db_path: Path, stop: Callable[[], bool] | None = None) -> None:
     """Append one point per stream at every minute boundary, until stopped."""
     rng = random.Random()
+    anomalies = Anomalies()
     logger.info("generator: waiting for the next minute boundary...")
     while not (stop and stop()):
         target = _next_boundary(utc_now())
@@ -147,6 +188,6 @@ def accumulate_forever(db_path: Path, stop: Callable[[], bool] | None = None) ->
         if sleep_for > 0:
             time.sleep(sleep_for + 0.2)
         current = _floor_minute(utc_now())
-        batch = _batch_at(current, rng)
+        batch = _batch_at(current, rng, anomalies)
         inserted = store.append_batch(db_path, batch)
         logger.info("appended %d live points at %s", inserted, to_wire_time(current))
