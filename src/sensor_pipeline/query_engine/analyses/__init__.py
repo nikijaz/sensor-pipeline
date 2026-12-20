@@ -3,6 +3,7 @@ from __future__ import annotations
 from sensor_pipeline.query_engine.analyses import (
     below_threshold,
     condensation_risk,
+    correlation,
     daily_profile,
     dew_point,
     missing_values,
@@ -22,5 +23,6 @@ REGISTRY = Registry(
         summary_stats.ANALYSIS,
         outliers.ANALYSIS,
         daily_profile.ANALYSIS,
+        correlation.ANALYSIS,
     ]
 )
