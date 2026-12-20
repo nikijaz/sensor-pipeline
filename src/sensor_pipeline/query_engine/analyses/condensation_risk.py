@@ -17,20 +17,20 @@ _RISK_COLORS = ["#d62728", "#ff9f1c", "#2e8b57"]
 
 TEMPERATURE_PARAM = ParamSpec(
     name="temperature",
-    label="Temperature streams",
-    control="multiselect",
+    label="Temperature stream",
+    control="select",
     options_source="streams",
     options_filter={"metric": "temperature", "unit": "C"},
-    help="Each one is paired with the humidity stream of the same station.",
+    help="Air temperature in Celsius.",
 )
 
 HUMIDITY_PARAM = ParamSpec(
     name="humidity",
-    label="Humidity streams",
-    control="multiselect",
+    label="Humidity stream",
+    control="select",
     options_source="streams",
     options_filter={"metric": "humidity", "unit": "%"},
-    help="Each one is paired with the temperature stream of the same station.",
+    help="Relative humidity in percent, from the same station as the temperature.",
 )
 
 INTERVAL_PARAM = ParamSpec(
@@ -56,7 +56,6 @@ THRESHOLD_PARAM = ParamSpec(
 )
 
 _SCHEMA = {
-    "station": pl.String,
     "time": pl.String,
     "temperature": pl.Float64,
     "humidity": pl.Float64,
@@ -71,23 +70,24 @@ def run(
     params: Params,
     catalog: Mapping[str, StreamEntry],
 ) -> tuple[pl.DataFrame, dict[str, Any] | None]:
+    temperature = params.stream("temperature")
+    humidity = params.stream("humidity")
     interval = params.integer("interval")
     threshold = params.number("threshold")
-    view = _view(threshold)
-
-    readings = dataset.drop_nulls("value")
-    if readings.height == 0:
-        return pl.DataFrame(schema=_SCHEMA), view
+    station = _station(catalog, temperature)
+    if station != _station(catalog, humidity):
+        raise ParamError(f"'{temperature}' and '{humidity}' are from different stations")
+    view = _view(station or temperature, threshold)
 
     every = f"{interval}m"
-    temps = _per_station(readings, catalog, "temperature", every)
-    hums = _per_station(readings, catalog, "humidity", every)
-    paired = temps.join(hums, on=["station", "bucket"], how="inner")
-    if paired.height == 0:
-        raise ParamError("no station has both a temperature and a humidity stream selected")
+    temps = _bucketed(dataset, temperature, every, "temperature")
+    hums = _bucketed(dataset, humidity, every, "humidity")
+    if temps.height == 0 or hums.height == 0:
+        return pl.DataFrame(schema=_SCHEMA), view
 
     table = (
-        paired.filter(pl.col("humidity") > 0)
+        temps.join(hums, on="bucket", how="inner")
+        .filter(pl.col("humidity") > 0)
         .with_columns(pl.col("humidity").clip(upper_bound=100.0))
         .with_columns(_dew_point(pl.col("temperature"), pl.col("humidity")).alias("dew_point"))
         .with_columns((pl.col("temperature") - pl.col("dew_point")).alias("spread"))
@@ -99,9 +99,8 @@ def run(
             .otherwise(pl.lit("low"))
             .alias("risk")
         )
-        .sort("station", "bucket")
+        .sort("bucket")
         .select(
-            "station",
             pl.col("bucket").dt.strftime("%Y-%m-%dT%H:%M:%SZ").alias("time"),
             pl.col("temperature").round(2),
             pl.col("humidity").round(2),
@@ -113,21 +112,18 @@ def run(
     return table, view
 
 
-def _per_station(readings: pl.DataFrame, catalog: Mapping[str, StreamEntry], metric: str, every: str) -> pl.DataFrame:
-    """Average one metric per station and time bucket, using the streams' station and metric tags."""
-    stations = {
-        name: entry.attrs["station"]
-        for name, entry in catalog.items()
-        if entry.attrs.get("metric") == metric and "station" in entry.attrs
-    }
+def _station(catalog: Mapping[str, StreamEntry], stream: str) -> str | None:
+    entry = catalog.get(stream)
+    return entry.attrs.get("station") if entry is not None else None
+
+
+def _bucketed(dataset: pl.DataFrame, stream: str, every: str, column: str) -> pl.DataFrame:
     return (
-        readings.filter(pl.col("stream").is_in(list(stations)))
-        .with_columns(
-            pl.col("stream").replace_strict(stations, return_dtype=pl.String).alias("station"),
-            pl.col("time").dt.truncate(every).alias("bucket"),
-        )
-        .group_by("station", "bucket")
-        .agg(pl.col("value").mean().alias(metric))
+        dataset.filter(pl.col("stream") == stream)
+        .drop_nulls("value")
+        .with_columns(pl.col("time").dt.truncate(every).alias("bucket"))
+        .group_by("bucket")
+        .agg(pl.col("value").mean().alias(column))
     )
 
 
@@ -136,7 +132,7 @@ def _dew_point(temperature: pl.Expr, humidity: pl.Expr) -> pl.Expr:
     return _MAGNUS_B * gamma / (_MAGNUS_A - gamma)
 
 
-def _view(threshold: float) -> dict[str, Any]:
+def _view(station: str, threshold: float) -> dict[str, Any]:
     return {
         "mark": "circle",
         "encoding": {
@@ -154,9 +150,7 @@ def _view(threshold: float) -> dict[str, Any]:
                 "title": "Condensation risk",
                 "scale": {"domain": _RISK_LEVELS, "range": _RISK_COLORS},
             },
-            "row": {"field": "station", "type": "nominal", "title": None},
             "tooltip": [
-                {"field": "station", "type": "nominal"},
                 {"field": "time", "type": "temporal", "title": "Time", "format": "%Y-%m-%d %H:%M"},
                 {"field": "temperature", "type": "quantitative", "title": "Temperature (C)"},
                 {"field": "humidity", "type": "quantitative", "title": "Humidity (%)"},
@@ -165,15 +159,13 @@ def _view(threshold: float) -> dict[str, Any]:
                 {"field": "risk", "type": "nominal", "title": "Risk"},
             ],
         },
-        "width": 560,
-        "height": 140,
-        "title": f"Condensation risk: spread below {threshold:g} C is medium, below {threshold / 2:g} C is high",
+        "title": f"Condensation risk at {station}: spread below {threshold:g} C is medium, below {threshold / 2:g} C is high",
     }
 
 
 ANALYSIS = Analysis(
     name="condensation_risk",
-    description="How close each station's air is to condensing: temperature minus dew point, labeled high, medium or low.",
+    description="How close a station's air is to condensing: temperature minus dew point, labeled high, medium or low.",
     params=(TEMPERATURE_PARAM, HUMIDITY_PARAM, INTERVAL_PARAM, THRESHOLD_PARAM, TIME_RANGE_PARAM),
     run=run,
 )
