@@ -94,9 +94,7 @@ def _view(x_stream: str, y_stream: str, r: float, slope: float, pairs: int) -> d
         "encoding": {
             "x": {"field": "x", "type": "quantitative", "title": x_stream, "scale": {"zero": False}},
             "y": {"field": "y", "type": "quantitative", "title": y_stream, "scale": {"zero": False}},
-            "color": {"field": "time", "type": "temporal", "title": "Time (UTC)", "scale": {"type": "utc"}},
             "tooltip": [
-                {"field": "time", "type": "temporal", "title": "Time", "format": "%Y-%m-%d %H:%M"},
                 {"field": "x", "type": "quantitative", "title": x_stream},
                 {"field": "y", "type": "quantitative", "title": y_stream},
             ],
